@@ -40,8 +40,8 @@ const REGIONS_API_URL = 'https://api.ukrainealarm.com/api/v3/regions';
 const ALERTS_API_URL = 'https://api.ukrainealarm.com/api/v3/alerts';
 const REGIONS_CACHE_FILE = GLib.build_filenamev([GLib.get_user_cache_dir(), 'ukrmap_regions.json']);
 
-// Optionally a public remote JSON resource (raw GitHub URL recommended)
-const REMOTE_REGIONS_URL = 'https://raw.githubusercontent.com/cooler/Gnome-UkraineAlert-Plugin/main/regions.json';
+// Public remote JSON resource (raw GitHub URL)
+const REMOTE_REGIONS_URL = 'https://raw.githubusercontent.com/coolerUA/Gnome-UkraineAlert-Plugin/refs/heads/main/regions.json';
 
 const DEFAULT_ZONE_IDS = '31';
 const LOG_FILE = '/dev/shm/ukrmap.log';
@@ -215,17 +215,14 @@ class UkrMapIndicator extends PanelMenu.Button {
         // Load regions cache and populate region names
         this._loadRegionNamesFromCache();
 
-        // If no cache is present, try bundled regions, then public remote, then token-based fetch
+        // If no cache is present, fetch regions from GitHub and/or API
         if (!hasRegionsCache()) {
-            // Try bundled regions.json shipped with the extension
-            if (!this._loadBundledRegions()) {
-                // If that didn't populate cache, attempt remote fetch (no auth)
-                this._fetchPublicRegions();
+            // Fetch bundled regions from GitHub (no auth required)
+            this._loadBundledRegions();
 
-                // If the user has provided an API token, also attempt token-based fetch
-                if (this._settings && (this._settings.get_string('api-token') || '').trim()) {
-                    this._fetchRegionsCache();
-                }
+            // If the user has provided an API token, also attempt token-based fetch
+            if (this._settings && (this._settings.get_string('api-token') || '').trim()) {
+                this._fetchRegionsCache();
             }
         }
 
@@ -345,16 +342,52 @@ class UkrMapIndicator extends PanelMenu.Button {
         }
     }
 
-    // Load bundled regions.json shipped with the extension. Returns true if data loaded.
+    // Fetch bundled regions.json from GitHub (no authentication required)
     _loadBundledRegions() {
+        // Fetch regions from public GitHub repository
+        if (!this._session) {
+            appendLog('Cannot fetch bundled regions: no session');
+            return false;
+        }
+
+        appendLog(`Fetching bundled regions from ${REMOTE_REGIONS_URL}`);
+
         try {
-            const bundledPath = this._extensionObject.dir.get_child('regions.json').get_path();
-            const file = Gio.File.new_for_path(bundledPath);
-            if (!file.query_exists(null)) return false;
-            let [ok, contents] = file.load_contents(null);
-            if (!ok || !contents) return false;
-            let str = bytesToString(contents);
-            let parsed = JSON.parse(str);
+            let message = Soup.Message.new('GET', REMOTE_REGIONS_URL);
+            message.request_headers.append('accept', 'application/json');
+
+            if (typeof this._session.send_and_read_async === 'function') {
+                this._session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, null, (_sess, res) => {
+                    try {
+                        let outBytes = this._session.send_and_read_finish(res);
+                        let bodyStr = bytesToString(outBytes);
+                        this._processBundledRegions(bodyStr);
+                    } catch (e) {
+                        appendLog(`ERROR fetching bundled regions: ${e}`);
+                    }
+                });
+            } else if (typeof this._session.queue_message === 'function') {
+                this._session.queue_message(message, (_session, msg) => {
+                    try {
+                        let bodyStr = bytesToString(msg.response_body.data);
+                        this._processBundledRegions(bodyStr);
+                    } catch (e) {
+                        appendLog(`ERROR fetching bundled regions: ${e}`);
+                    }
+                });
+            }
+
+            // Return false so other fetch methods can also run if needed
+            return false;
+        } catch (e) {
+            appendLog(`ERROR: bundled regions request failed: ${e}`);
+            return false;
+        }
+    }
+
+    _processBundledRegions(bodyStr) {
+        try {
+            let parsed = JSON.parse(bodyStr);
 
             // Support multiple formats:
             // - { states: [...] } (API-like)
@@ -369,7 +402,7 @@ class UkrMapIndicator extends PanelMenu.Button {
                 stateRegions = Object.entries(parsed).map(([id, name]) => ({ regionId: id, regionName: name, regionType: 'State' }));
             } else {
                 appendLog('Bundled regions: unknown format');
-                return false;
+                return;
             }
 
             // Save to cache and populate names (including child regions)
@@ -387,76 +420,10 @@ class UkrMapIndicator extends PanelMenu.Button {
                 }
             }
 
-            appendLog(`Loaded ${Object.keys(this._regionNames).length} region names from bundled file`);
+            appendLog(`Loaded ${Object.keys(this._regionNames).length} region names from GitHub`);
             this._updateDisplay();
-            return true;
         } catch (e) {
-            appendLog(`ERROR loading bundled regions: ${e}`);
-            return false;
-        }
-    }
-
-    // Fetch a public regions.json (no auth) and process it. Does not throw on failure.
-    _fetchPublicRegions() {
-        if (!this._session) return;
-        appendLog(`Attempting to fetch public regions from ${REMOTE_REGIONS_URL}`);
-        try {
-            let message = Soup.Message.new('GET', REMOTE_REGIONS_URL);
-            message.request_headers.append('accept', 'application/json');
-
-            if (typeof this._session.send_and_read_async === 'function') {
-                this._session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, null, (_sess, res) => {
-                    try {
-                        let outBytes = this._session.send_and_read_finish(res);
-                        let bodyStr = bytesToString(outBytes);
-                        // Expect either {id: name, ...} or API {states:[...]} format
-                        try {
-                            let parsed = JSON.parse(bodyStr);
-                            if (parsed && Array.isArray(parsed.states)) {
-                                this._processRegionsResponse(JSON.stringify({ states: parsed.states }));
-                            } else if (Array.isArray(parsed)) {
-                                // Convert to state array format
-                                this._processRegionsResponse(JSON.stringify({ states: parsed }));
-                            } else if (parsed && typeof parsed === 'object') {
-                                // Simple id->name map: convert
-                                const stateRegions = Object.entries(parsed).map(([id, name]) => ({ regionId: id, regionName: name, regionType: 'State' }));
-                                saveRegionsCache(stateRegions);
-                                this._regionNames = {};
-                                for (let state of stateRegions) {
-                                    this._regionNames[String(state.regionId)] = state.regionName;
-                                }
-                                appendLog(`Processed ${stateRegions.length} public regions`);
-                                this._updateDisplay();
-                            }
-                        } catch (e) {
-                            appendLog(`ERROR parsing public regions: ${e}`);
-                        }
-                    } catch (e) {
-                        appendLog(`ERROR fetching public regions: ${e}`);
-                    }
-                });
-            } else if (typeof this._session.queue_message === 'function') {
-                this._session.queue_message(message, (_session, msg) => {
-                    try {
-                        let bodyStr = bytesToString(msg.response_body.data);
-                        let parsed = JSON.parse(bodyStr);
-                        if (parsed && Array.isArray(parsed.states)) this._processRegionsResponse(JSON.stringify({ states: parsed.states }));
-                        else if (Array.isArray(parsed)) this._processRegionsResponse(JSON.stringify({ states: parsed }));
-                        else if (parsed && typeof parsed === 'object') {
-                            const stateRegions = Object.entries(parsed).map(([id, name]) => ({ regionId: id, regionName: name, regionType: 'State' }));
-                            saveRegionsCache(stateRegions);
-                            this._regionNames = {};
-                            for (let state of stateRegions) this._regionNames[String(state.regionId)] = state.regionName;
-                            appendLog(`Processed ${stateRegions.length} public regions`);
-                            this._updateDisplay();
-                        }
-                    } catch (e) {
-                        appendLog(`ERROR fetching public regions: ${e}`);
-                    }
-                });
-            }
-        } catch (e) {
-            appendLog(`ERROR: public regions request failed: ${e}`);
+            appendLog(`ERROR processing bundled regions: ${e}`);
         }
     }
 
