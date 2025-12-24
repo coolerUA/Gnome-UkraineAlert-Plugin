@@ -1,0 +1,14 @@
+{
+  "uuid": "ukrainealert@local",
+  "name": "UkrMap Panel",
+  "description": "Shows Ukraine air alert status in the GNOME top panel. Uses the Ajax Systems API for real-time alerts.",
+  "version": 2,
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48"
+  ],
+  "url": "https://github.com/cooler/Gnome-UkraineAlert-Plugin",
+  "settings-schema": "org.gnome.shell.extensions.ukrainealert"
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.ukrainealert" path="/org/gnome/shell/extensions/ukrainealert/">
+    <key name="api-token" type="s">
+      <default>''</default>
+      <summary>API token for Ukraine Alarm API</summary>
+      <description>Token used to authenticate requests to the Ukraine Alarm API.</description>
+    </key>
+    <key name="zone-ids" type="s">
+      <default>'31,14'</default>
+      <summary>Zone IDs to monitor</summary>
+      <description>Comma-separated list of region IDs to monitor (e.g., "31,14" for Kyiv and Kyiv Oblast).</description>
+    </key>
+    <key name="enable-debug-log" type="b">
+      <default>false</default>
+      <summary>Enable debug logging</summary>
+      <description>When enabled, logs debug information to the specified log file for troubleshooting.</description>
+    </key>
+    <key name="log-file-path" type="s">
+      <default>'/dev/shm/ukrmap.log'</default>
+      <summary>Log file path</summary>
+      <description>Path to the file where debug logs will be written.</description>
+    </key>
+  </schema>
+</schemalist>
