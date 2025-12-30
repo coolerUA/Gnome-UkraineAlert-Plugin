@@ -1,4 +1,9 @@
-UkrMap GNOME Extension
+# StandWithUkraine
+
+[![SWUbanner](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/banner-direct.svg)](https://github.com/vshymanskyy/StandWithUkraine/blob/main/docs/README.md)
+![License](https://img.shields.io/badge/License-MIT-yellow)
+[![StandWithUkraine](https://raw.githubusercontent.com/vshymanskyy/StandWithUkraine/main/badges/StandWithUkraine.svg)](https://github.com/vshymanskyy/StandWithUkraine/blob/main/docs/README.md)
+# UkrMap GNOME Extension
 
 Shows alert status for selected Ukrainian regions in the GNOME top panel.
 
