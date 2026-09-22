@@ -42,6 +42,25 @@ export default class UkraineAlertPreferences extends ExtensionPreferences {
         apiGroup.add(tokenRow);
         this._tokenRow = tokenRow;
 
+        // Level change notifications switch
+        const levelRow = new Adw.ActionRow({
+            title: _('Notify on Alert Level Changes'),
+            subtitle: _('Notify when an active alert switches between Red and Yellow'),
+        });
+        const levelSwitch = new Gtk.Switch({
+            active: settings.get_boolean('notify-level-changes'),
+            valign: Gtk.Align.CENTER,
+        });
+        settings.bind(
+            'notify-level-changes',
+            levelSwitch,
+            'active',
+            Gio.SettingsBindFlags.DEFAULT
+        );
+        levelRow.add_suffix(levelSwitch);
+        levelRow.activatable_widget = levelSwitch;
+        apiGroup.add(levelRow);
+
         // Debug logging switch
         const debugRow = new Adw.ActionRow({
             title: _('Enable Debug Logging'),

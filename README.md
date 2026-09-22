@@ -15,7 +15,10 @@ Installation (unpacked):
 
 Settings and usage:
 - Use the extension Settings (gnome-extensions prefs ukrainealert@local) to enter an API token and pick regions.
-- The extension writes a log to /dev/shm/ukrmap.log.
+- Alert levels: the panel shows 🔴 for Red and 🟡 for Yellow alerts (Ajax API), or the alarm-type icon for alerts without a level (artillery, urban fights, ...).
+- With a UkraineAlarm API token, the menu also shows the reason for the current level (from /api/v3/alerts/{regionId} activeAlertLevels).
+- A notification is sent when an alert starts, ends, or changes level (Red ↔ Yellow); level-change notifications can be turned off in Settings.
+- Debug logging (off by default) writes to /dev/shm/ukrmap.log.
 
 Contributing:
 - Please open issues and PRs on the project repository.

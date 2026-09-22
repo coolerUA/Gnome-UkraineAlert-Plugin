@@ -1,8 +1,8 @@
 {
   "uuid": "ukrainealert@local",
   "name": "UkrMap Panel",
-  "description": "Shows Ukraine air alert status in the GNOME top panel. Uses the Ajax Systems API for real-time alerts.",
-  "version": 2,
+  "description": "Shows Ukraine air alert status in the GNOME top panel. Uses the Ajax Systems API for real-time alerts with Red/Yellow alert levels; UkraineAlarm API v3 for alert reasons.",
+  "version": 3,
   "shell-version": [
     "45",
     "46",

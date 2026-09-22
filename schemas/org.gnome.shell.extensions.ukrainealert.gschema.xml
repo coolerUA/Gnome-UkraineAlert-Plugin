@@ -11,6 +11,11 @@
       <summary>Zone IDs to monitor</summary>
       <description>Comma-separated list of region IDs to monitor (e.g., "31,14" for Kyiv and Kyiv Oblast).</description>
     </key>
+    <key name="notify-level-changes" type="b">
+      <default>true</default>
+      <summary>Notify on alert level changes</summary>
+      <description>Show a notification when an active alert changes level (Red/Yellow) without ending.</description>
+    </key>
     <key name="enable-debug-log" type="b">
       <default>false</default>
       <summary>Enable debug logging</summary>

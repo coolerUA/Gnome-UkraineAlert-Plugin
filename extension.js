@@ -50,17 +50,63 @@ const POLLING_INTERVAL_SECONDS = 15; // Fast polling since API is lightweight
 // Global settings reference for logging (set by indicator)
 let _globalSettings = null;
 
+// Alert types (UkraineAlarm API v3 AlertType enum + Ajax-specific RAPID_V2)
+const ALERT_TYPES = {
+    'AIR': { emoji: '🔴', label: 'Air' },
+    'ARTILLERY': { emoji: '💥', label: 'Artillery' },
+    'CHEMICAL': { emoji: '☢️', label: 'Chemical' },
+    'NUCLEAR': { emoji: '☢️', label: 'Nuclear' },
+    'URBAN_FIGHTS': { emoji: '🏙️', label: 'Urban fights' },
+    'INFO': { emoji: 'ℹ️', label: 'Info' },
+    'CUSTOM': { emoji: '⚠️', label: 'Custom' },
+    'RAPID_V2': { emoji: '⚡', label: 'Rapid' },
+    'UNKNOWN': { emoji: '⚠️', label: 'Alert' },
+};
+
+// Alert levels (API v3: activeAlertLevels[].alertLevel = Red|Yellow; Ajax: alertLevel = RED|YELLOW|null)
+const ALERT_LEVELS = {
+    'RED': { emoji: '🔴', label: 'Red', color: '#ff4444', rank: 2 },
+    'YELLOW': { emoji: '🟡', label: 'Yellow', color: '#ffcc00', rank: 1 },
+};
+
 const STATUS_EMOJI = {
-    'AIR': '🔴 AIR',
-    'ARTILLERY': '💥 Artillery',
-    'CHEMICAL': '☢️ Chemical',
-    'NUCLEAR': '☢️ Nuclear',
-    'URBAN_FIGHTS': '🏙️ Urban',
-    'CUSTOM': '⚠️ Custom',
-    'RAPID_V2': '⚡ Rapid',
     'ok': '🟢',
     'unknown': '⚪',
 };
+
+// Normalize alert level from either API to 'RED' | 'YELLOW' | null
+function normalizeLevel(level) {
+    if (!level) return null;
+    const l = String(level).toUpperCase();
+    return ALERT_LEVELS[l] ? l : null;
+}
+
+// Highest alert level among a region's alarms (RED > YELLOW > null)
+function getRegionLevel(alarms) {
+    let best = null;
+    for (let alarm of alarms || []) {
+        const lvl = normalizeLevel(alarm.alertLevel);
+        if (lvl && (!best || ALERT_LEVELS[lvl].rank > ALERT_LEVELS[best].rank)) best = lvl;
+    }
+    return best;
+}
+
+function getTypeInfo(alarmType) {
+    return ALERT_TYPES[alarmType] || ALERT_TYPES['UNKNOWN'];
+}
+
+// Short human-readable description of one alarm, e.g. "Air (Red)" or "Artillery"
+function describeAlarm(alarm) {
+    const type = getTypeInfo(alarm.alarmType);
+    const lvl = normalizeLevel(alarm.alertLevel);
+    let text = type.label;
+    if (alarm.alarmType === 'CUSTOM' && alarm.customAlarmData) {
+        const custom = alarm.customAlarmData.description || alarm.customAlarmData.title;
+        if (custom) text = custom;
+    }
+    if (lvl) text += ` (${ALERT_LEVELS[lvl].label})`;
+    return text;
+}
 
 // Safely convert response body to string using TextDecoder (modern approach)
 function bytesToString(data) {
@@ -234,7 +280,7 @@ class UkrMapIndicator extends PanelMenu.Button {
         }
 
         appendLog('='.repeat(80));
-        appendLog('UkrMap Extension Started (Optimized Ajax API)');
+        appendLog('UkrMap Extension Started (Ajax API + UkraineAlarm v3 alert levels)');
         this._startPolling();
     }
 
@@ -476,6 +522,13 @@ class UkrMapIndicator extends PanelMenu.Button {
         }
     }
 
+    _getBool(key, fallback) {
+        try {
+            if (this._settings) return this._settings.get_boolean(key);
+        } catch (e) {}
+        return fallback;
+    }
+
     _getZoneIds() {
         let zoneIdsStr = DEFAULT_ZONE_IDS;
         try {
@@ -637,24 +690,51 @@ class UkrMapIndicator extends PanelMenu.Button {
         const zoneIds = this._getZoneIds();
 
         for (let zoneId of zoneIds) {
-            const hadAlert = this._lastAlerts[zoneId] && this._lastAlerts[zoneId].length > 0;
-            const hasAlert = newAlerts[zoneId] && newAlerts[zoneId].length > 0;
+            const oldAlarms = this._lastAlerts[zoneId] || [];
+            const newAlarms = newAlerts[zoneId] || [];
+            const hadAlert = oldAlarms.length > 0;
+            const hasAlert = newAlarms.length > 0;
+            const oldLevel = getRegionLevel(oldAlarms);
+            const newLevel = getRegionLevel(newAlarms);
 
             // New alert started
             if (!hadAlert && hasAlert) {
                 const regionName = this._getRegionName(zoneId);
-                const alarmTypes = newAlerts[zoneId].map(a => a.alarmType).join(', ');
-                const message = `${regionName}: ${alarmTypes}`;
+                const levelInfo = newLevel ? ALERT_LEVELS[newLevel] : null;
+                const emoji = levelInfo ? levelInfo.emoji : getTypeInfo(newAlarms[0].alarmType).emoji;
+                const message = `${emoji} ${regionName}: ${newAlarms.map(describeAlarm).join(', ')}`;
 
                 appendLog(`NEW ALERT: ${message}`);
 
                 try {
-                    Main.notify('Ukraine Alert', message);
+                    Main.notify(levelInfo ? `Ukraine Alert (${levelInfo.label})` : 'Ukraine Alert', message);
                 } catch (e) {
                     appendLog(`ERROR: Notification failed: ${e}`);
                 }
 
                 // Fetch detailed alert info if token is available
+                this._fetchAlertDetails(zoneId);
+            }
+
+            // Alert continues but its level changed (e.g. Yellow -> Red escalation)
+            if (hadAlert && hasAlert && oldLevel !== newLevel) {
+                const regionName = this._getRegionName(zoneId);
+                const from = oldLevel ? ALERT_LEVELS[oldLevel].label : 'none';
+                const to = newLevel ? ALERT_LEVELS[newLevel].label : 'none';
+                const emoji = newLevel ? ALERT_LEVELS[newLevel].emoji : '⚠️';
+                const message = `${emoji} ${regionName}: level ${from} → ${to}`;
+
+                appendLog(`ALERT LEVEL CHANGED: ${message}`);
+
+                if (this._getBool('notify-level-changes', true)) {
+                    try {
+                        Main.notify('Ukraine Alert', message);
+                    } catch (e) {
+                        appendLog(`ERROR: Notification failed: ${e}`);
+                    }
+                }
+
+                // Refresh details so the reason for the new level is shown
                 this._fetchAlertDetails(zoneId);
             }
 
@@ -726,16 +806,37 @@ class UkrMapIndicator extends PanelMenu.Button {
             const response = JSON.parse(bodyStr);
             appendLog(`Alert details received for region ${regionId}`);
 
-            // Response is an array with one element per region
+            // Response is an array with one element per region (AlertRegionModel)
             if (Array.isArray(response) && response.length > 0) {
                 const regionData = response[0];
                 if (regionData.activeAlerts && regionData.activeAlerts.length > 0) {
+                    const alert = regionData.activeAlerts[0];
+
+                    // API v3: each alert carries activeAlertLevels[{alertLevel: Red|Yellow, reason, createdAt}]
+                    // Keep the highest level and its reason
+                    let level = null;
+                    let reason = '';
+                    let levelSince = null;
+                    for (let lvl of alert.activeAlertLevels || []) {
+                        const norm = normalizeLevel(lvl.alertLevel);
+                        if (!norm) continue;
+                        if (!level || ALERT_LEVELS[norm].rank > ALERT_LEVELS[level].rank) {
+                            level = norm;
+                            reason = lvl.reason || '';
+                            levelSince = lvl.createdAt || null;
+                        }
+                    }
+
                     this._alertDetails[regionId] = {
-                        lastUpdate: regionData.activeAlerts[0].lastUpdate,
-                        type: regionData.activeAlerts[0].type,
-                        regionName: regionData.regionName
+                        lastUpdate: alert.lastUpdate,
+                        type: alert.type,
+                        level,
+                        reason,
+                        levelSince,
+                        regionName: regionData.regionName,
                     };
-                    appendLog(`Cached alert details: ${regionData.activeAlerts[0].type} since ${regionData.activeAlerts[0].lastUpdate}`);
+                    appendLog(`Cached alert details: ${alert.type} since ${alert.lastUpdate}` +
+                        (level ? ` level=${level} reason="${reason}"` : ''));
                     this._updateTooltip();
                 }
             }
@@ -755,19 +856,21 @@ class UkrMapIndicator extends PanelMenu.Button {
             const regionName = this._getRegionName(zoneId);
             let statusText = '';
             let statusIcon = '';
+            let reasonText = '';
 
             if (alerts.length > 0) {
-                // Active alert
+                // Active alert: region-wide level, then every alarm type
+                const level = getRegionLevel(alerts);
                 const alertDetail = this._alertDetails[zoneId];
+                statusIcon = level ? ALERT_LEVELS[level].emoji : getTypeInfo(alerts[0].alarmType).emoji;
+                statusText = `${regionName}: ${alerts.map(describeAlarm).join(', ')}`;
                 if (alertDetail && alertDetail.lastUpdate) {
-                    // Calculate duration
-                    const duration = this._calculateAlertDuration(alertDetail.lastUpdate);
-                    statusText = `${regionName}: ${alertDetail.type} (${duration})`;
-                    statusIcon = STATUS_EMOJI[alertDetail.type] || STATUS_EMOJI['alert'];
-                } else {
-                    const alarmType = alerts[0].alarmType;
-                    statusText = `${regionName}: ${alarmType}`;
-                    statusIcon = STATUS_EMOJI[alarmType] || STATUS_EMOJI['alert'];
+                    statusText += ` (${this._calculateAlertDuration(alertDetail.lastUpdate)})`;
+                }
+
+                // Reason for the current level (from UkraineAlarm API, needs token)
+                if (alertDetail && alertDetail.reason) {
+                    reasonText = alertDetail.reason;
                 }
             } else {
                 statusText = `${regionName}: No alert`;
@@ -780,6 +883,14 @@ class UkrMapIndicator extends PanelMenu.Button {
                 can_focus: false,
             });
             this._statusSection.addMenuItem(statusItem);
+
+            if (reasonText) {
+                const reasonItem = new PopupMenu.PopupMenuItem(`    ↳ ${reasonText}`, {
+                    reactive: false,
+                    can_focus: false,
+                });
+                this._statusSection.addMenuItem(reasonItem);
+            }
         }
     }
 
@@ -836,11 +947,14 @@ class UkrMapIndicator extends PanelMenu.Button {
             });
 
             if (alerts.length > 0) {
-                // Active alert - show in red with alarm type
-                const alarmType = alerts[0].alarmType;
-                const emoji = STATUS_EMOJI[alarmType] || STATUS_EMOJI['unknown'];
+                // Active alert - color and icon follow the alert level
+                // (Red/Yellow); alarms without a level fall back to the type icon in red
+                const level = getRegionLevel(alerts);
+                const levelInfo = level ? ALERT_LEVELS[level] : null;
+                const emoji = levelInfo ? levelInfo.emoji : getTypeInfo(alerts[0].alarmType).emoji;
+                const color = levelInfo ? levelInfo.color : ALERT_LEVELS['RED'].color;
                 label.set_text(`${regionName} ${emoji}`);
-                label.set_style('color: #ff4444; font-weight: bold;');
+                label.set_style(`color: ${color}; font-weight: bold;`);
             } else {
                 // No alert - normal color
                 label.set_text(`${regionName} ${STATUS_EMOJI['ok']}`);
